@@ -1,0 +1,12 @@
+version: '3.8'
+
+services:
+  pos-mgs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pos-management-system
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
