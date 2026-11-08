@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { usePos } from '../composables/usePos'
 import type { Order } from '../types/pos'
 
-const { orders, selectedReceipt } = usePos()
+const { orders, selectedReceipt, showDualCurrency, exchangeRate, formatUSD, formatKHR, showToast } = usePos()
 
 const paymentFilter = ref('All')
 const searchQuery = ref('')
@@ -30,19 +30,19 @@ const filteredOrders = computed(() => {
     const matchPay = paymentFilter.value === 'All' || ord.paymentMethod === paymentFilter.value
     const matchSearch =
       ord.orderNumber.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
+      (ord.customerName && ord.customerName.toLowerCase().includes(searchQuery.value.toLowerCase())) ||
       ord.items.some((i) => i.name.toLowerCase().includes(searchQuery.value.toLowerCase()))
     return matchPay && matchSearch
   })
 })
 
-function formatCurrency(val: number): string {
-  return '$' + val.toFixed(2)
-}
-
 function formatDate(isoStr: string): string {
   try {
     const d = new Date(isoStr)
-    return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric'
+    }) + ' • ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
   } catch {
     return isoStr
   }
@@ -51,75 +51,118 @@ function formatDate(isoStr: string): string {
 function viewReceipt(ord: Order) {
   selectedReceipt.value = ord
 }
+
+function exportToCSV() {
+  if (orders.value.length === 0) {
+    showToast('No Data', 'No orders recorded to export.', 'warning')
+    return
+  }
+
+  const headers = ['Order Number', 'Date', 'Type', 'Customer', 'Items Count', 'Payment Method', 'Subtotal (USD)', 'Tax (USD)', 'Total (USD)', 'Total (KHR)']
+  const rows = orders.value.map((o) => [
+    o.orderNumber,
+    new Date(o.createdAt).toLocaleString(),
+    o.orderType,
+    o.customerName || 'Walk-in',
+    o.items.reduce((s, i) => s + i.quantity, 0),
+    o.paymentMethod.toUpperCase(),
+    o.subtotal.toFixed(2),
+    o.taxAmount.toFixed(2),
+    o.total.toFixed(2),
+    Math.round(o.total * o.exchangeRate)
+  ])
+
+  const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n')
+  const encodedUri = encodeURI(csvContent)
+  const link = document.createElement('a')
+  link.setAttribute('href', encodedUri)
+  link.setAttribute('download', `quickpos_sales_report_${new Date().toISOString().slice(0, 10)}.csv`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+
+  showToast('Export Successful', 'Downloaded sales transactions as CSV report', 'success')
+}
 </script>
 
 <template>
-  <div class="sales-history">
-    <!-- Summary KPI cards -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-icon green">💰</div>
-        <div class="kpi-info">
-          <span class="kpi-label">Total Revenue</span>
-          <span class="kpi-value text-green">{{ formatCurrency(totalRevenue) }}</span>
+  <div class="sales-analytics-view">
+    <!-- Top Financial Metric Cards -->
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-icon green">💰</div>
+        <div class="metric-data">
+          <span class="metric-label">Total Revenue</span>
+          <span class="metric-value text-emerald">{{ formatUSD(totalRevenue) }}</span>
+          <span v-if="showDualCurrency" class="metric-sub">{{ new Intl.NumberFormat('km-KH').format(Math.round(totalRevenue * exchangeRate)) }} ៛</span>
         </div>
       </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon blue">🧾</div>
-        <div class="kpi-info">
-          <span class="kpi-label">Completed Orders</span>
-          <span class="kpi-value">{{ totalOrders }}</span>
+      <div class="metric-card">
+        <div class="metric-icon blue">🧾</div>
+        <div class="metric-data">
+          <span class="metric-label">Orders Completed</span>
+          <span class="metric-value">{{ totalOrders }}</span>
+          <span class="metric-sub">Across all payment modes</span>
         </div>
       </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon purple">🛍️</div>
-        <div class="kpi-info">
-          <span class="kpi-label">Total Items Sold</span>
-          <span class="kpi-value">{{ totalItemsSold }}</span>
+      <div class="metric-card">
+        <div class="metric-icon purple">🛍️</div>
+        <div class="metric-data">
+          <span class="metric-label">Total Items Sold</span>
+          <span class="metric-value">{{ totalItemsSold }}</span>
+          <span class="metric-sub">Units dispensed</span>
         </div>
       </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon amber">📈</div>
-        <div class="kpi-info">
-          <span class="kpi-label">Avg. Order Value</span>
-          <span class="kpi-value">{{ formatCurrency(avgOrderValue) }}</span>
+      <div class="metric-card">
+        <div class="metric-icon amber">📈</div>
+        <div class="metric-data">
+          <span class="metric-label">Average Order Value</span>
+          <span class="metric-value">{{ formatUSD(avgOrderValue) }}</span>
+          <span v-if="showDualCurrency" class="metric-sub">{{ new Intl.NumberFormat('km-KH').format(Math.round(avgOrderValue * exchangeRate)) }} ៛</span>
         </div>
       </div>
     </div>
 
-    <!-- Toolbar Filters -->
-    <div class="sales-toolbar">
-      <div class="search-input-wrap">
-        <span class="search-icon">🔍</span>
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="Search by Order # or item name..."
-        />
-      </div>
+    <!-- Filter & Action Controls -->
+    <div class="sales-controls-bar">
+      <div class="search-and-filter">
+        <div class="search-input-box">
+          <span class="search-icon">🔍</span>
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="Search by Order #, customer or item..."
+            class="filter-text-input"
+          />
+          <button v-if="searchQuery" class="clear-search" @click="searchQuery = ''">✕</button>
+        </div>
 
-      <div class="filter-group">
-        <label>Payment Method:</label>
-        <select v-model="paymentFilter" class="pay-select">
-          <option value="All">All Methods</option>
-          <option value="cash">Cash Only</option>
-          <option value="card">Card Only</option>
-          <option value="qr">QR Code Only</option>
+        <select v-model="paymentFilter" class="filter-dropdown">
+          <option value="All">All Payment Modes</option>
+          <option value="cash">💵 Cash Only</option>
+          <option value="card">💳 Card Only</option>
+          <option value="qr">📱 KHQR / Mobile Only</option>
         </select>
       </div>
+
+      <button class="btn-export-csv" @click="exportToCSV">
+        <span class="export-ico">📥</span>
+        <span>Export CSV Report</span>
+      </button>
     </div>
 
-    <!-- Orders Table -->
-    <div class="table-container">
+    <!-- Transactions Table -->
+    <div class="transactions-card">
       <table class="orders-table">
         <thead>
           <tr>
-            <th>Order Number</th>
+            <th>Order No</th>
             <th>Date & Time</th>
-            <th>Items Purchased</th>
+            <th>Type / Customer</th>
+            <th>Items Dispensed</th>
             <th>Payment</th>
             <th>Subtotal</th>
             <th>Total Paid</th>
@@ -129,39 +172,50 @@ function viewReceipt(ord: Order) {
         <tbody>
           <tr v-for="ord in filteredOrders" :key="ord.id">
             <td>
-              <strong class="ord-num">#{{ ord.orderNumber }}</strong>
+              <code class="order-code">#{{ ord.orderNumber }}</code>
             </td>
-            <td class="date-cell">{{ formatDate(ord.createdAt) }}</td>
+            <td class="date-column">{{ formatDate(ord.createdAt) }}</td>
             <td>
-              <div class="items-summary" :title="ord.items.map((i) => `${i.name} (x${i.quantity})`).join(', ')">
-                <span class="items-badge">{{ ord.items.reduce((s, i) => s + i.quantity, 0) }} items</span>
-                <span class="items-preview">
+              <div class="type-customer-cell">
+                <span class="service-type-badge">
+                  {{ ord.orderType === 'dine_in' ? '🍽️ Dine-in' : ord.orderType === 'takeaway' ? '🛍️ Takeout' : '🛵 Delivery' }}
+                </span>
+                <span v-if="ord.customerName" class="customer-tag">{{ ord.customerName }}</span>
+              </div>
+            </td>
+            <td>
+              <div class="items-bubble-wrapper" :title="ord.items.map((i) => `${i.name} (x${i.quantity})`).join(', ')">
+                <span class="qty-pill">{{ ord.items.reduce((s, i) => s + i.quantity, 0) }} items</span>
+                <span class="items-list-preview">
                   {{ ord.items.map((i) => `${i.name} (x${i.quantity})`).join(', ') }}
                 </span>
               </div>
             </td>
             <td>
-              <span class="pay-pill" :class="ord.paymentMethod">
-                {{ ord.paymentMethod === 'cash' ? '💵 Cash' : ord.paymentMethod === 'card' ? '💳 Card' : '📱 QR' }}
+              <span class="payment-method-chip" :class="ord.paymentMethod">
+                {{ ord.paymentMethod === 'cash' ? '💵 Cash' : ord.paymentMethod === 'card' ? '💳 Card' : '📱 KHQR' }}
               </span>
             </td>
-            <td>{{ formatCurrency(ord.subtotal) }}</td>
+            <td>{{ formatUSD(ord.subtotal) }}</td>
             <td>
-              <strong class="order-total-price">{{ formatCurrency(ord.total) }}</strong>
+              <div class="paid-amount-stack">
+                <strong class="paid-usd">{{ formatUSD(ord.total) }}</strong>
+                <span v-if="showDualCurrency" class="paid-khr">{{ new Intl.NumberFormat('km-KH').format(Math.round(ord.total * ord.exchangeRate)) }} ៛</span>
+              </div>
             </td>
             <td class="text-right">
-              <button class="view-receipt-btn" @click="viewReceipt(ord)">
+              <button class="btn-open-receipt" @click="viewReceipt(ord)">
                 📄 View
               </button>
             </td>
           </tr>
 
           <tr v-if="filteredOrders.length === 0">
-            <td colspan="7" class="empty-state">
-              <div class="empty-box">
-                <span class="empty-icon">📂</span>
-                <p>No orders found.</p>
-                <small>Go to the Register tab and complete a sale to see transaction history here.</small>
+            <td colspan="8" class="empty-table-state">
+              <div class="empty-sales-box">
+                <span class="empty-sales-icon">📊</span>
+                <h4>No transactions found</h4>
+                <p>Complete a transaction in the Register tab to see sales records here.</p>
               </div>
             </td>
           </tr>
@@ -172,244 +226,346 @@ function viewReceipt(ord: Order) {
 </template>
 
 <style scoped>
-.sales-history {
+.sales-analytics-view {
   padding: 1.5rem;
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
 }
 
-/* KPI */
-.kpi-grid {
+/* Metrics Grid */
+.metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 1.15rem;
   margin-bottom: 1.5rem;
 }
 
-.kpi-card {
+.metric-card {
   background: #ffffff;
-  border-radius: 12px;
-  padding: 1rem;
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  gap: 1.15rem;
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-sm);
+  transition: all 0.2s;
 }
 
-.kpi-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 10px;
+.metric-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.metric-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.5rem;
+  font-size: 1.75rem;
 }
 
-.kpi-icon.green {
-  background: #f0fdf4;
-}
-.kpi-icon.blue {
-  background: #eff6ff;
-}
-.kpi-icon.purple {
-  background: #faf5ff;
-}
-.kpi-icon.amber {
-  background: #fffbeb;
-}
+.metric-icon.green { background: var(--success-50); }
+.metric-icon.blue { background: var(--primary-50); }
+.metric-icon.purple { background: #faf5ff; }
+.metric-icon.amber { background: var(--warning-50); }
 
-.kpi-info {
+.metric-data {
   display: flex;
   flex-direction: column;
 }
 
-.kpi-label {
+.metric-label {
   font-size: 0.8rem;
-  color: #64748b;
-  font-weight: 500;
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
-.kpi-value {
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: #0f172a;
+.metric-value {
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  line-height: 1.15;
 }
 
-.text-green {
-  color: #16a34a;
+.text-emerald {
+  color: var(--success-600);
 }
 
-/* Toolbar */
-.sales-toolbar {
+.metric-sub {
+  font-size: 0.725rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+/* Controls Bar */
+.sales-controls-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  margin-bottom: 1rem;
+  margin-bottom: 1.15rem;
   flex-wrap: wrap;
 }
 
-.search-input-wrap {
+.search-and-filter {
   display: flex;
-  align-items: center;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 0.5rem 0.75rem;
+  gap: 0.75rem;
   flex: 1;
-  max-width: 380px;
 }
 
-.search-input-wrap input {
-  border: none;
-  outline: none;
-  margin-left: 0.5rem;
-  width: 100%;
-  font-size: 0.9rem;
-}
-
-.filter-group {
+.search-input-box {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-  color: #475569;
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.85rem;
+  flex: 1;
+  max-width: 420px;
+  box-shadow: var(--shadow-sm);
 }
 
-.pay-select {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 0.5rem 0.75rem;
+.search-input-box:focus-within {
+  border-color: var(--primary-500);
+}
+
+.search-icon {
+  margin-right: 0.5rem;
+  opacity: 0.6;
+}
+
+.filter-text-input {
+  border: none;
+  background: transparent;
+  width: 100%;
+  font-family: var(--font-sans);
   font-size: 0.875rem;
   outline: none;
+}
+
+.clear-search {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
-/* Table */
-.table-container {
+.filter-dropdown {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 0.55rem 0.85rem;
+  font-size: 0.85rem;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-export-csv {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+  padding: 0.65rem 1.15rem;
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: all 0.2s;
+}
+
+.btn-export-csv:hover {
+  background: var(--bg-subtle);
+  border-color: #cbd5e1;
+}
+
+/* Transactions Card Table */
+.transactions-card {
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 
 .orders-table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .orders-table th {
-  background: #f8fafc;
-  padding: 0.85rem 1rem;
-  font-weight: 600;
-  color: #475569;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--bg-subtle);
+  padding: 0.95rem 1.15rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .orders-table td {
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid #f1f5f9;
+  padding: 0.95rem 1.15rem;
+  border-bottom: 1px solid var(--border-light);
   vertical-align: middle;
 }
 
-.ord-num {
-  color: #0f172a;
-  font-family: monospace;
+.order-code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
 }
 
-.date-cell {
+.date-column {
   font-size: 0.8rem;
-  color: #64748b;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
-.items-summary {
+.type-customer-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.service-type-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  display: inline-block;
+  width: fit-content;
+}
+
+.customer-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--primary-600);
+}
+
+.items-bubble-wrapper {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  max-width: 280px;
+  max-width: 260px;
 }
 
-.items-badge {
-  background: #f1f5f9;
+.qty-pill {
+  background: var(--bg-subtle);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
   padding: 0.15rem 0.45rem;
   border-radius: 4px;
   white-space: nowrap;
 }
 
-.items-preview {
-  font-size: 0.8rem;
-  color: #475569;
+.items-list-preview {
+  font-size: 0.775rem;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.pay-pill {
+.payment-method-chip {
   font-size: 0.75rem;
-  font-weight: 600;
-  padding: 0.2rem 0.5rem;
+  font-weight: 700;
+  padding: 0.25rem 0.6rem;
   border-radius: 6px;
 }
 
-.pay-pill.cash {
-  background: #ecfdf5;
-  color: #047857;
+.payment-method-chip.cash {
+  background: var(--success-50);
+  color: var(--success-600);
 }
 
-.pay-pill.card {
-  background: #eff6ff;
-  color: #1d4ed8;
+.payment-method-chip.card {
+  background: var(--primary-50);
+  color: var(--primary-600);
 }
 
-.pay-pill.qr {
+.payment-method-chip.qr {
   background: #faf5ff;
   color: #7e22ce;
 }
 
-.order-total-price {
-  color: #16a34a;
+.paid-amount-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.paid-usd {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--success-600);
   font-size: 0.95rem;
+}
+
+.paid-khr {
+  font-size: 0.7rem;
+  color: var(--text-muted);
 }
 
 .text-right {
   text-align: right;
 }
 
-.view-receipt-btn {
+.btn-open-receipt {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  padding: 0.35rem 0.7rem;
-  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-weight: 700;
   font-size: 0.8rem;
-  font-weight: 600;
-  color: #334155;
   cursor: pointer;
+  color: var(--text-secondary);
   transition: all 0.2s;
 }
 
-.view-receipt-btn:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
+.btn-open-receipt:hover {
+  background: var(--primary-50);
+  border-color: var(--primary-500);
+  color: var(--primary-600);
 }
 
-.empty-box {
-  padding: 3rem 1rem;
+.empty-table-state {
   text-align: center;
-  color: #64748b;
+  padding: 3.5rem;
 }
 
-.empty-icon {
-  font-size: 2.5rem;
+.empty-sales-icon {
+  font-size: 2.75rem;
   display: block;
   margin-bottom: 0.5rem;
+  opacity: 0.4;
+}
+
+.empty-sales-box h4 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.empty-sales-box p {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 0.35rem;
 }
 </style>
-
