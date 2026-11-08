@@ -2,17 +2,24 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { usePos } from '../composables/usePos'
 
-const { activeTab, totalCartItems, resetDemoData } = usePos()
+const { activeTab, totalCartItems, showDualCurrency, exchangeRate, resetDemoData, orders } = usePos()
 
 const currentTime = ref('')
+const currentDate = ref('')
+const showResetConfirm = ref(false)
 
 function updateClock() {
   const now = new Date()
-  currentTime.value = now.toLocaleDateString(undefined, {
+  currentDate.value = now.toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric'
-  }) + ' • ' + now.toLocaleTimeString()
+  })
+  currentTime.value = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  })
 }
 
 let timer: number | null = null
@@ -26,203 +33,446 @@ onUnmounted(() => {
   if (timer) clearInterval(timer)
 })
 
-function confirmReset() {
-  if (confirm('Are you sure you want to reset all products, inventory, and order history to default demo state?')) {
-    resetDemoData()
-  }
+function handleReset() {
+  resetDemoData()
+  showResetConfirm.value = false
 }
 </script>
 
 <template>
-  <header class="navbar">
-    <div class="brand">
-      <div class="logo-icon">🛍️</div>
-      <div class="brand-text">
-        <h1>QuickPOS</h1>
-        <span class="sub-badge">Management System</span>
+  <header class="top-navbar">
+    <!-- Brand / Store Info -->
+    <div class="nav-left">
+      <div class="brand-logo">
+        <span class="logo-emoji">🛍️</span>
+      </div>
+      <div class="brand-info">
+        <div class="title-row">
+          <span class="brand-name">QuickPOS</span>
+          <span class="pro-tag">PRO</span>
+        </div>
+        <div class="status-indicator">
+          <span class="status-dot"></span>
+          <span class="status-text">Station 01 • Shift Open</span>
+        </div>
       </div>
     </div>
 
-    <nav class="nav-links">
-      <button
-        class="nav-btn"
-        :class="{ active: activeTab === 'register' }"
-        @click="activeTab = 'register'"
-      >
-        <span class="btn-icon">🛒</span>
-        <span>Register</span>
-        <span v-if="totalCartItems > 0" class="cart-pill">{{ totalCartItems }}</span>
-      </button>
+    <!-- Center Navigation Tabs -->
+    <nav class="nav-center">
+      <div class="tab-pill-container">
+        <button
+          class="nav-tab-btn"
+          :class="{ active: activeTab === 'register' }"
+          @click="activeTab = 'register'"
+        >
+          <span class="tab-icon">🛒</span>
+          <span class="tab-label">Register</span>
+          <span v-if="totalCartItems > 0" class="cart-badge">{{ totalCartItems }}</span>
+        </button>
 
-      <button
-        class="nav-btn"
-        :class="{ active: activeTab === 'products' }"
-        @click="activeTab = 'products'"
-      >
-        <span class="btn-icon">📦</span>
-        <span>Inventory</span>
-      </button>
+        <button
+          class="nav-tab-btn"
+          :class="{ active: activeTab === 'products' }"
+          @click="activeTab = 'products'"
+        >
+          <span class="tab-icon">📦</span>
+          <span class="tab-label">Inventory</span>
+        </button>
 
-      <button
-        class="nav-btn"
-        :class="{ active: activeTab === 'sales' }"
-        @click="activeTab = 'sales'"
-      >
-        <span class="btn-icon">📊</span>
-        <span>Sales & Receipts</span>
-      </button>
+        <button
+          class="nav-tab-btn"
+          :class="{ active: activeTab === 'sales' }"
+          @click="activeTab = 'sales'"
+        >
+          <span class="tab-icon">📊</span>
+          <span class="tab-label">Sales & History</span>
+          <span v-if="orders.length > 0" class="orders-count-badge">{{ orders.length }}</span>
+        </button>
+      </div>
     </nav>
 
-    <div class="right-panel">
-      <div class="clock-badge">
-        <span class="clock-icon">🕒</span>
-        <span>{{ currentTime }}</span>
-      </div>
-      <button class="reset-btn" title="Reset to default mock data" @click="confirmReset">
-        <span>🔄 Reset Data</span>
+    <!-- Right Controls -->
+    <div class="nav-right">
+      <!-- Currency Switcher -->
+      <button
+        class="currency-toggle-btn"
+        :title="showDualCurrency ? 'Dual Currency ($ & ៛) Active' : 'USD Only Active'"
+        @click="showDualCurrency = !showDualCurrency"
+      >
+        <span class="curr-icon">💱</span>
+        <span class="curr-label">{{ showDualCurrency ? '$ / ៛ (4,100)' : '$ USD' }}</span>
       </button>
+
+      <!-- Live Clock & Date -->
+      <div class="clock-display">
+        <div class="clock-time">{{ currentTime }}</div>
+        <div class="clock-date">{{ currentDate }}</div>
+      </div>
+
+      <!-- Quick Reset Button -->
+      <button
+        class="reset-demo-btn"
+        title="Reset mock data to initial demo state"
+        @click="showResetConfirm = true"
+      >
+        <span class="reset-icon">🔄</span>
+        <span class="reset-text">Reset Demo</span>
+      </button>
+    </div>
+
+    <!-- Custom Reset Confirmation Modal -->
+    <div v-if="showResetConfirm" class="reset-modal-backdrop" @click.self="showResetConfirm = false">
+      <div class="reset-modal-card">
+        <div class="reset-modal-icon">⚠️</div>
+        <h3>Reset POS Demo Data?</h3>
+        <p>This will restore original mock products, clear current cart items, and reset all orders history.</p>
+        <div class="reset-modal-actions">
+          <button class="btn-cancel" @click="showResetConfirm = false">Cancel</button>
+          <button class="btn-confirm-reset" @click="handleReset">Yes, Reset All</button>
+        </div>
+      </div>
     </div>
   </header>
 </template>
 
 <style scoped>
-.navbar {
+.top-navbar {
+  height: 68px;
+  background: #0f172a;
+  color: #f8fafc;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #1e293b;
-  color: #f8fafc;
-  padding: 0.75rem 1.5rem;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+  padding: 0 1.5rem;
+  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.25);
   position: sticky;
   top: 0;
   z-index: 50;
-  gap: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.brand {
+/* Left Brand */
+.nav-left {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.85rem;
+  min-width: 220px;
 }
 
-.logo-icon {
-  font-size: 1.8rem;
-  background: #334155;
+.brand-logo {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5, #06b6d4);
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+  transition: transform 0.2s;
 }
 
-.brand-text h1 {
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.1;
-  color: #fff;
+.brand-logo:hover {
+  transform: scale(1.05);
 }
 
-.sub-badge {
-  font-size: 0.75rem;
+.logo-emoji {
+  font-size: 1.5rem;
+}
+
+.brand-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.brand-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.pro-tag {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+}
+
+.status-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 2px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  background: #10b981;
+  border-radius: 50%;
+  box-shadow: 0 0 8px #10b981;
+  animation: pulseDot 2s infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(0.9); }
+}
+
+.status-text {
+  font-size: 0.725rem;
   color: #94a3b8;
   font-weight: 500;
 }
 
-.nav-links {
+/* Center Tabs */
+.nav-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+
+.tab-pill-container {
+  display: flex;
+  background: #1e293b;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.nav-tab-btn {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  background: #0f172a;
-  padding: 0.25rem;
-  border-radius: 10px;
-}
-
-.nav-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.5rem 1rem;
-  font-size: 0.875rem;
-  font-weight: 600;
+  padding: 0.5rem 1.15rem;
+  border-radius: 9px;
   border: none;
   background: transparent;
   color: #94a3b8;
-  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   position: relative;
 }
 
-.nav-btn:hover {
-  color: #f8fafc;
-  background: #1e293b;
+.nav-tab-btn:hover {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.04);
 }
 
-.nav-btn.active {
-  background: #3b82f6;
+.nav-tab-btn.active {
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
   color: #ffffff;
-  box-shadow: 0 2px 4px rgba(59, 130, 246, 0.3);
+  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4);
 }
 
-.cart-pill {
-  background: #ef4444;
+.tab-icon {
+  font-size: 1.1rem;
+}
+
+.cart-badge {
+  background: #f43f5e;
   color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  box-shadow: 0 2px 5px rgba(244, 63, 94, 0.4);
+  animation: pop 0.2s;
+}
+
+.orders-count-badge {
+  background: #334155;
+  color: #cbd5e1;
   font-size: 0.7rem;
   font-weight: 700;
   padding: 0.1rem 0.45rem;
   border-radius: 9999px;
-  margin-left: 0.2rem;
 }
 
-.right-panel {
+.nav-tab-btn.active .orders-count-badge {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+/* Right Controls */
+.nav-right {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.85rem;
+  min-width: 260px;
+  justify-content: flex-end;
 }
 
-.clock-badge {
+.currency-toggle-btn {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: #cbd5e1;
-  background: #334155;
-  padding: 0.4rem 0.75rem;
-  border-radius: 8px;
-}
-
-.reset-btn {
-  background: #334155;
-  border: 1px solid #475569;
+  background: #1e293b;
+  border: 1px solid #334155;
   color: #e2e8f0;
-  font-size: 0.8rem;
-  font-weight: 500;
-  padding: 0.4rem 0.75rem;
-  border-radius: 8px;
+  padding: 0.45rem 0.85rem;
+  border-radius: 9px;
+  font-size: 0.775rem;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
 }
 
-.reset-btn:hover {
-  background: #475569;
-  color: #fff;
+.currency-toggle-btn:hover {
+  background: #334155;
+  border-color: #475569;
 }
 
-@media (max-width: 860px) {
-  .navbar {
-    flex-direction: column;
-    align-items: stretch;
+.curr-icon {
+  font-size: 0.95rem;
+}
+
+.clock-display {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: #1e293b;
+  padding: 0.35rem 0.75rem;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.clock-time {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+}
+
+.clock-date {
+  font-size: 0.675rem;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.reset-demo-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+  padding: 0.45rem 0.85rem;
+  border-radius: 9px;
+  font-size: 0.775rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.reset-demo-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fee2e2;
+}
+
+/* Reset Modal */
+.reset-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: fadeIn 0.2s ease;
+}
+
+.reset-modal-card {
+  background: #ffffff;
+  color: #0f172a;
+  width: 90%;
+  max-width: 400px;
+  padding: 1.75rem;
+  border-radius: 16px;
+  text-align: center;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+  animation: slideInUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reset-modal-icon {
+  font-size: 2.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.reset-modal-card h3 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.reset-modal-card p {
+  font-size: 0.875rem;
+  color: #64748b;
+  margin: 0.6rem 0 1.5rem 0;
+  line-height: 1.4;
+}
+
+.reset-modal-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.btn-cancel {
+  flex: 1;
+  padding: 0.65rem;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn-confirm-reset {
+  flex: 1;
+  padding: 0.65rem;
+  background: #ef4444;
+  border: none;
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.btn-confirm-reset:hover {
+  background: #dc2626;
+}
+
+@media (max-width: 1024px) {
+  .top-navbar {
+    height: auto;
+    padding: 0.75rem 1rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
   }
-  .nav-links {
-    justify-content: center;
+  .nav-center {
+    order: 3;
+    width: 100%;
   }
-  .right-panel {
-    justify-content: space-between;
+  .tab-pill-container {
+    width: 100%;
+    justify-content: space-around;
   }
 }
 </style>
-

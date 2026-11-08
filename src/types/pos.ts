@@ -11,9 +11,11 @@ export interface Product {
 export interface CartItem {
   product: Product
   quantity: number
+  note?: string
 }
 
 export type PaymentMethod = 'cash' | 'card' | 'qr'
+export type OrderType = 'dine_in' | 'takeaway' | 'delivery'
 
 export interface OrderItem {
   productId: string
@@ -35,7 +37,16 @@ export interface Order {
   taxAmount: number
   total: number
   paymentMethod: PaymentMethod
+  orderType: OrderType
+  customerName?: string
   amountPaid: number
   change: number
+  exchangeRate: number
 }
 
+export interface ToastMessage {
+  id: string
+  type: 'success' | 'info' | 'warning' | 'error'
+  title: string
+  message: string
+}

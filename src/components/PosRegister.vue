@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { usePos } from '../composables/usePos'
-import type { Product, PaymentMethod } from '../types/pos'
+import type { Product, PaymentMethod, OrderType } from '../types/pos'
 
 const {
   products,
@@ -13,7 +13,15 @@ const {
   taxRate,
   taxAmount,
   total,
+  totalInKHR,
   totalCartItems,
+  orderType,
+  customerName,
+  showDualCurrency,
+  exchangeRate,
+  formatUSD,
+  formatKHR,
+  formatDual,
   addToCart,
   updateQuantity,
   removeFromCart,
@@ -26,11 +34,20 @@ const selectedCategory = ref('All')
 const paymentMethod = ref<PaymentMethod>('cash')
 const cashReceived = ref<number | ''>('')
 const checkoutError = ref('')
+const showQrModal = ref(false)
+
+// Category visual icons map
+const categoryIcons: Record<string, string> = {
+  All: '✨',
+  Beverages: '☕',
+  Food: '🍔',
+  Snacks: '🍟',
+  Desserts: '🍰'
+}
 
 const filteredProducts = computed(() => {
   return products.value.filter((p) => {
-    const matchCat =
-      selectedCategory.value === 'All' || p.category === selectedCategory.value
+    const matchCat = selectedCategory.value === 'All' || p.category === selectedCategory.value
     const matchSearch =
       p.name.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
       p.sku.toLowerCase().includes(searchQuery.value.toLowerCase())
@@ -38,13 +55,14 @@ const filteredProducts = computed(() => {
   })
 })
 
-function formatCurrency(val: number): string {
-  return '$' + val.toFixed(2)
+function getCategoryCount(cat: string): number {
+  if (cat === 'All') return products.value.length
+  return products.value.filter((p) => p.category === cat).length
 }
 
-function handleAdd(product: Product) {
+function handleAdd(prod: Product) {
   checkoutError.value = ''
-  addToCart(product)
+  addToCart(prod)
 }
 
 function setQuickCash(amount: number) {
@@ -57,23 +75,33 @@ function setExactCash() {
   checkoutError.value = ''
 }
 
+function setNextTenCash() {
+  const rounded = Math.ceil(total.value / 10) * 10
+  cashReceived.value = rounded > 0 ? rounded : 10
+  checkoutError.value = ''
+}
+
 const changeAmount = computed(() => {
   if (typeof cashReceived.value !== 'number') return 0
   return Math.max(0, cashReceived.value - total.value)
+})
+
+const changeInKHR = computed(() => {
+  return Math.round(changeAmount.value * exchangeRate.value)
 })
 
 function onCheckout() {
   checkoutError.value = ''
 
   if (cart.value.length === 0) {
-    checkoutError.value = 'Please add products to the cart first.'
+    checkoutError.value = 'Please select products to add to cart first.'
     return
   }
 
   let paid = total.value
   if (paymentMethod.value === 'cash') {
     if (typeof cashReceived.value !== 'number' || cashReceived.value < total.value) {
-      checkoutError.value = `Insufficient cash paid. Total due is ${formatCurrency(total.value)}`
+      checkoutError.value = `Insufficient cash paid. Due amount is ${formatUSD(total.value)} (${formatKHR(total.value)})`
       return
     }
     paid = cashReceived.value
@@ -81,134 +109,195 @@ function onCheckout() {
 
   const result = completeCheckout(paymentMethod.value, paid)
   if (!result.success) {
-    checkoutError.value = result.error || 'Checkout failed.'
+    checkoutError.value = result.error || 'Checkout could not be processed.'
   } else {
-    // Reset inputs
     cashReceived.value = ''
+    showQrModal.value = false
   }
 }
 </script>
 
 <template>
-  <div class="pos-register">
+  <div class="pos-workspace">
     <!-- Left Section: Catalog & Filter -->
-    <section class="catalog-section">
-      <!-- Search & Filters -->
-      <div class="filter-bar">
-        <div class="search-box">
-          <span class="search-icon">🔍</span>
+    <section class="catalog-area">
+      <!-- Search & Category Filters -->
+      <div class="catalog-header">
+        <div class="search-bar-wrap">
+          <span class="search-lens">🔍</span>
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Search product name or SKU..."
+            placeholder="Search items by name or SKU..."
+            class="search-input"
           />
-          <button v-if="searchQuery" class="clear-search" @click="searchQuery = ''">✕</button>
+          <button v-if="searchQuery" class="clear-search-btn" @click="searchQuery = ''">✕</button>
         </div>
 
-        <div class="categories-scroll">
+        <div class="category-tabs">
           <button
             v-for="cat in categories"
             :key="cat"
-            class="cat-chip"
+            class="cat-tab-btn"
             :class="{ active: selectedCategory === cat }"
             @click="selectedCategory = cat"
           >
-            {{ cat }}
+            <span class="cat-icon">{{ categoryIcons[cat] || '🏷️' }}</span>
+            <span class="cat-text">{{ cat }}</span>
+            <span class="cat-count">{{ getCategoryCount(cat) }}</span>
           </button>
         </div>
       </div>
 
       <!-- Products Grid -->
-      <div v-if="filteredProducts.length > 0" class="products-grid">
-        <div
-          v-for="prod in filteredProducts"
-          :key="prod.id"
-          class="product-card"
-          :class="{ 'out-of-stock': prod.stock <= 0 }"
-          @click="prod.stock > 0 && handleAdd(prod)"
-        >
-          <div class="prod-badge-row">
-            <span class="sku-tag">{{ prod.sku }}</span>
-            <span
-              class="stock-badge"
-              :class="{
-                'stock-low': prod.stock > 0 && prod.stock <= 5,
-                'stock-out': prod.stock <= 0
-              }"
-            >
-              {{ prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock' }}
-            </span>
-          </div>
+      <div class="products-scroll-area">
+        <div v-if="filteredProducts.length > 0" class="products-grid">
+          <div
+            v-for="prod in filteredProducts"
+            :key="prod.id"
+            class="product-card"
+            :class="{ 'out-of-stock': prod.stock <= 0 }"
+            @click="prod.stock > 0 && handleAdd(prod)"
+          >
+            <div class="card-top-meta">
+              <span class="sku-chip">{{ prod.sku }}</span>
+              <span
+                class="stock-indicator"
+                :class="{
+                  'plentiful': prod.stock > 10,
+                  'low': prod.stock > 0 && prod.stock <= 10,
+                  'out': prod.stock <= 0
+                }"
+              >
+                <span class="stock-dot"></span>
+                <span>{{ prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock' }}</span>
+              </span>
+            </div>
 
-          <div class="prod-icon">{{ prod.icon }}</div>
+            <div class="product-icon-box">
+              <span class="product-emoji">{{ prod.icon }}</span>
+            </div>
 
-          <div class="prod-info">
-            <h3 class="prod-name">{{ prod.name }}</h3>
-            <span class="prod-category">{{ prod.category }}</span>
-          </div>
+            <div class="product-info">
+              <h3 class="product-title">{{ prod.name }}</h3>
+              <span class="product-cat-name">{{ prod.category }}</span>
+            </div>
 
-          <div class="prod-footer">
-            <span class="prod-price">{{ formatCurrency(prod.price) }}</span>
-            <button
-              class="add-btn"
-              :disabled="prod.stock <= 0"
-              @click.stop="handleAdd(prod)"
-            >
-              + Add
-            </button>
+            <div class="product-pricing-row">
+              <div class="price-stack">
+                <span class="price-usd">{{ formatUSD(prod.price) }}</span>
+                <span v-if="showDualCurrency" class="price-khr">{{ formatKHR(prod.price) }}</span>
+              </div>
+              <button
+                class="quick-add-btn"
+                :disabled="prod.stock <= 0"
+                @click.stop="handleAdd(prod)"
+              >
+                <span>+ Add</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div v-else class="empty-products">
-        <p>No products found matching "{{ searchQuery }}".</p>
+        <div v-else class="catalog-empty">
+          <div class="empty-emoji">🔍</div>
+          <h4>No products found</h4>
+          <p>We couldn't find any products matching "{{ searchQuery }}".</p>
+          <button class="btn-clear-filter" @click="searchQuery = ''; selectedCategory = 'All'">
+            Show All Products
+          </button>
+        </div>
       </div>
     </section>
 
-    <!-- Right Section: Cart & Checkout -->
-    <aside class="order-panel">
-      <div class="order-header">
-        <div class="order-title">
-          <h2>Current Order</h2>
-          <span class="item-count">{{ totalCartItems }} items</span>
+    <!-- Right Section: Order Checkout Terminal -->
+    <aside class="order-terminal">
+      <!-- Order Header -->
+      <div class="terminal-header">
+        <div class="terminal-title-row">
+          <div class="terminal-title">
+            <h2>Current Order</h2>
+            <span class="order-item-count">{{ totalCartItems }} items</span>
+          </div>
+          <button
+            v-if="cart.length > 0"
+            class="btn-clear-order"
+            title="Empty Cart"
+            @click="clearCart"
+          >
+            🗑️ Clear
+          </button>
         </div>
-        <button
-          v-if="cart.length > 0"
-          class="clear-cart-btn"
-          title="Clear Cart"
-          @click="clearCart"
-        >
-          🗑️ Clear
-        </button>
+
+        <!-- Order Options: Dine-in / Takeout / Delivery -->
+        <div class="order-meta-controls">
+          <div class="order-type-chips">
+            <button
+              class="type-chip"
+              :class="{ active: orderType === 'dine_in' }"
+              @click="orderType = 'dine_in'"
+            >
+              🍽️ Dine-in
+            </button>
+            <button
+              class="type-chip"
+              :class="{ active: orderType === 'takeaway' }"
+              @click="orderType = 'takeaway'"
+            >
+              🛍️ Takeout
+            </button>
+            <button
+              class="type-chip"
+              :class="{ active: orderType === 'delivery' }"
+              @click="orderType = 'delivery'"
+            >
+              🛵 Delivery
+            </button>
+          </div>
+
+          <div class="customer-input-wrap">
+            <input
+              v-model="customerName"
+              type="text"
+              placeholder="Customer name or Table # (optional)"
+              class="customer-input"
+            />
+          </div>
+        </div>
       </div>
 
       <!-- Cart Items List -->
-      <div class="cart-items-wrapper">
-        <div v-if="cart.length === 0" class="empty-cart">
-          <div class="empty-cart-icon">🛒</div>
-          <p>No items in cart</p>
-          <small>Click products on the left to add them</small>
+      <div class="cart-items-container">
+        <div v-if="cart.length === 0" class="empty-cart-state">
+          <div class="empty-cart-illu">🛍️</div>
+          <h3>Order is Empty</h3>
+          <p>Tap products on the left catalog to add them to this sale.</p>
         </div>
 
-        <div v-else class="cart-list">
-          <div v-for="item in cart" :key="item.product.id" class="cart-item">
-            <div class="cart-item-icon">{{ item.product.icon }}</div>
+        <div v-else class="cart-items-list">
+          <div v-for="item in cart" :key="item.product.id" class="cart-line-card">
+            <div class="cart-line-icon">{{ item.product.icon }}</div>
 
-            <div class="cart-item-details">
-              <div class="cart-item-name">{{ item.product.name }}</div>
-              <div class="cart-item-price">{{ formatCurrency(item.product.price) }} each</div>
+            <div class="cart-line-details">
+              <div class="cart-line-name">{{ item.product.name }}</div>
+              <div class="cart-line-sub">
+                <span>{{ formatUSD(item.product.price) }}</span>
+                <span v-if="showDualCurrency" class="sub-khr">({{ formatKHR(item.product.price) }})</span>
+              </div>
             </div>
 
-            <div class="quantity-controls">
+            <div class="qty-stepper">
               <button
-                class="qty-btn"
+                class="step-btn"
+                title="Decrease"
                 @click="updateQuantity(item.product.id, item.quantity - 1)"
               >
                 -
               </button>
-              <span class="qty-num">{{ item.quantity }}</span>
+              <span class="step-value">{{ item.quantity }}</span>
               <button
-                class="qty-btn"
+                class="step-btn"
+                title="Increase"
                 :disabled="item.quantity >= item.product.stock"
                 @click="updateQuantity(item.product.id, item.quantity + 1)"
               >
@@ -216,13 +305,13 @@ function onCheckout() {
               </button>
             </div>
 
-            <div class="cart-item-total">
-              {{ formatCurrency(item.product.price * item.quantity) }}
+            <div class="cart-line-total">
+              <span class="line-usd">{{ formatUSD(item.product.price * item.quantity) }}</span>
             </div>
 
             <button
-              class="delete-item-btn"
-              title="Remove"
+              class="line-remove-btn"
+              title="Remove item"
               @click="removeFromCart(item.product.id)"
             >
               ✕
@@ -231,722 +320,1138 @@ function onCheckout() {
         </div>
       </div>
 
-      <!-- Order Summary -->
-      <div class="order-summary-box">
+      <!-- Order Calculations & Discounts -->
+      <div class="order-pricing-summary">
         <!-- Discount Buttons -->
-        <div class="discount-selector">
-          <span class="discount-label">Discount:</span>
-          <div class="discount-pills">
+        <div class="discount-row">
+          <span class="disc-label">Discount:</span>
+          <div class="disc-group">
             <button
-              v-for="rate in [0, 0.05, 0.1, 0.15]"
-              :key="rate"
-              class="disc-btn"
-              :class="{ active: discountRate === rate }"
-              @click="discountRate = rate"
+              v-for="d in [0, 0.05, 0.1, 0.15, 0.2]"
+              :key="d"
+              class="disc-pill"
+              :class="{ active: discountRate === d }"
+              @click="discountRate = d"
             >
-              {{ rate === 0 ? '0%' : `${rate * 100}%` }}
+              {{ d === 0 ? 'None' : `${d * 100}%` }}
             </button>
           </div>
         </div>
 
-        <div class="summary-line">
-          <span>Subtotal</span>
-          <span>{{ formatCurrency(subtotal) }}</span>
+        <div class="calc-row">
+          <span class="calc-label">Subtotal</span>
+          <span class="calc-val">{{ formatUSD(subtotal) }}</span>
         </div>
 
-        <div v-if="discountAmount > 0" class="summary-line discount">
-          <span>Discount</span>
-          <span>-{{ formatCurrency(discountAmount) }}</span>
+        <div v-if="discountAmount > 0" class="calc-row discount-applied">
+          <span class="calc-label">Discount ({{ (discountRate * 100).toFixed(0) }}%)</span>
+          <span class="calc-val">-{{ formatUSD(discountAmount) }}</span>
         </div>
 
-        <div class="summary-line">
-          <span>Tax ({{ (taxRate * 100).toFixed(0) }}%)</span>
-          <span>{{ formatCurrency(taxAmount) }}</span>
+        <div class="calc-row">
+          <span class="calc-label">VAT Tax ({{ (taxRate * 100).toFixed(0) }}%)</span>
+          <span class="calc-val">{{ formatUSD(taxAmount) }}</span>
         </div>
 
-        <div class="summary-line total-line">
-          <span>Total Amount</span>
-          <span class="total-price">{{ formatCurrency(total) }}</span>
+        <div class="calc-row total-highlight">
+          <div class="total-title-wrap">
+            <span class="total-caption">Total Amount Due</span>
+            <span v-if="showDualCurrency" class="total-khr-preview">{{ new Intl.NumberFormat('km-KH').format(totalInKHR) }} ៛</span>
+          </div>
+          <span class="total-usd-amount">{{ formatUSD(total) }}</span>
         </div>
       </div>
 
-      <!-- Payment Section -->
-      <div class="payment-section">
-        <label class="pay-title">Payment Method</label>
-        <div class="payment-methods">
+      <!-- Payment & Checkout Panel -->
+      <div class="order-checkout-section">
+        <!-- Payment Mode Selectors -->
+        <div class="payment-tabs">
           <button
-            class="pay-btn"
+            class="pay-tab"
             :class="{ active: paymentMethod === 'cash' }"
             @click="paymentMethod = 'cash'"
           >
-            💵 Cash
+            <span class="pt-icon">💵</span>
+            <span class="pt-label">Cash</span>
           </button>
           <button
-            class="pay-btn"
+            class="pay-tab"
             :class="{ active: paymentMethod === 'card' }"
             @click="paymentMethod = 'card'"
           >
-            💳 Card
+            <span class="pt-icon">💳</span>
+            <span class="pt-label">Card</span>
           </button>
           <button
-            class="pay-btn"
+            class="pay-tab"
             :class="{ active: paymentMethod === 'qr' }"
-            @click="paymentMethod = 'qr'"
+            @click="paymentMethod = 'qr'; showQrModal = true"
           >
-            📱 QR Code
+            <span class="pt-icon">📱</span>
+            <span class="pt-label">KHQR / ABA</span>
           </button>
         </div>
 
-        <!-- Cash Calculations -->
-        <div v-if="paymentMethod === 'cash'" class="cash-inputs">
-          <div class="cash-input-row">
-            <label>Amount Received:</label>
-            <div class="input-with-symbol">
-              <span>$</span>
+        <!-- Cash Calculations Box -->
+        <div v-if="paymentMethod === 'cash'" class="cash-tender-card">
+          <div class="tender-input-row">
+            <label class="tender-label">Cash Received ($):</label>
+            <div class="cash-input-box">
+              <span class="curr-sign">$</span>
               <input
                 v-model.number="cashReceived"
                 type="number"
                 step="0.5"
                 min="0"
                 placeholder="0.00"
+                class="tender-input"
               />
             </div>
           </div>
 
-          <!-- Quick Cash Buttons -->
-          <div class="quick-cash-row">
-            <button class="qc-btn" @click="setExactCash">Exact</button>
-            <button class="qc-btn" @click="setQuickCash(10)">$10</button>
-            <button class="qc-btn" @click="setQuickCash(20)">$20</button>
-            <button class="qc-btn" @click="setQuickCash(50)">$50</button>
-            <button class="qc-btn" @click="setQuickCash(100)">$100</button>
+          <!-- Quick Cash Chips -->
+          <div class="quick-cash-chips">
+            <button class="chip-btn" @click="setExactCash">Exact</button>
+            <button class="chip-btn" @click="setNextTenCash">Next $10</button>
+            <button class="chip-btn" @click="setQuickCash(10)">$10</button>
+            <button class="chip-btn" @click="setQuickCash(20)">$20</button>
+            <button class="chip-btn" @click="setQuickCash(50)">$50</button>
+            <button class="chip-btn" @click="setQuickCash(100)">$100</button>
           </div>
 
-          <div class="change-preview" :class="{ 'has-change': changeAmount > 0 }">
-            <span>Change Due:</span>
-            <strong>{{ formatCurrency(changeAmount) }}</strong>
+          <!-- Live Change Calculator -->
+          <div class="change-display-box" :class="{ 'positive-change': changeAmount > 0 }">
+            <span class="change-label">Change to Return:</span>
+            <div class="change-values">
+              <span class="change-usd">{{ formatUSD(changeAmount) }}</span>
+              <span v-if="showDualCurrency && changeAmount > 0" class="change-khr">({{ new Intl.NumberFormat('km-KH').format(changeInKHR) }} ៛)</span>
+            </div>
           </div>
         </div>
 
-        <!-- Error alert -->
-        <div v-if="checkoutError" class="checkout-error">
+        <!-- Checkout Error Banner -->
+        <div v-if="checkoutError" class="checkout-error-banner">
           ⚠️ {{ checkoutError }}
         </div>
 
-        <!-- Checkout Button -->
+        <!-- Big Checkout Action Button -->
         <button
-          class="checkout-submit-btn"
+          class="btn-complete-checkout"
           :disabled="cart.length === 0"
           @click="onCheckout"
         >
-          Pay {{ formatCurrency(total) }}
+          <span class="btn-check-icon">✓</span>
+          <span class="btn-check-text">Complete Order • {{ formatUSD(total) }}</span>
         </button>
       </div>
     </aside>
+
+    <!-- Simulated KHQR / Mobile Payment Modal -->
+    <div v-if="showQrModal && paymentMethod === 'qr'" class="qr-modal-backdrop" @click.self="showQrModal = false">
+      <div class="qr-card">
+        <div class="qr-card-header">
+          <div class="qr-brand-logo">KHQR</div>
+          <button class="qr-close" @click="showQrModal = false">✕</button>
+        </div>
+        <div class="qr-merchant-info">
+          <h3>QUICKPOS STORE</h3>
+          <p class="qr-sub">Scan with Bakong, ABA, Wing or any Banking App</p>
+        </div>
+        <div class="qr-code-box">
+          <div class="qr-illustration">
+            <div class="qr-corner top-left"></div>
+            <div class="qr-corner top-right"></div>
+            <div class="qr-corner bottom-left"></div>
+            <div class="qr-pixels">
+              ■ ■ ■ ■ ■ ■ ■ ■ ■ ■<br/>
+              ■ ▫ ▫ ▫ ▫ ▫ ▫ ▫ ▫ ■<br/>
+              ■ ▫ ■ ■ ▫ ▫ ■ ■ ▫ ■<br/>
+              ■ ▫ ▫ ▫ ■ ■ ▫ ▫ ▫ ■<br/>
+              ■ ▫ ■ ■ ▫ ▫ ■ ■ ▫ ■<br/>
+              ■ ▫ ▫ ▫ ▫ ▫ ▫ ▫ ▫ ■<br/>
+              ■ ■ ■ ■ ■ ■ ■ ■ ■ ■
+            </div>
+            <div class="qr-center-badge">KHQR</div>
+          </div>
+        </div>
+        <div class="qr-amount-box">
+          <div class="qr-amount-usd">{{ formatUSD(total) }}</div>
+          <div class="qr-amount-khr">{{ new Intl.NumberFormat('km-KH').format(totalInKHR) }} KHR</div>
+        </div>
+        <div class="qr-actions">
+          <button class="btn-cancel-qr" @click="showQrModal = false">Cancel</button>
+          <button class="btn-confirm-qr" @click="onCheckout">Simulate Customer Paid</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.pos-register {
+.pos-workspace {
   display: flex;
-  height: calc(100vh - 65px);
-  background: #f1f5f9;
+  height: calc(100vh - 68px);
+  background: var(--bg-app);
   overflow: hidden;
 }
 
-/* Left Catalog */
-.catalog-section {
+/* Left Section: Catalog Area */
+.catalog-area {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 1.25rem;
-  overflow-y: auto;
-  border-right: 1px solid #cbd5e1;
+  overflow: hidden;
+  border-right: 1px solid var(--border-light);
 }
 
-.filter-bar {
+.catalog-header {
+  padding: 1rem 1.25rem 0.5rem 1.25rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-light);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  gap: 0.85rem;
 }
 
-.search-box {
+.search-bar-wrap {
   display: flex;
   align-items: center;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 0.6rem 0.9rem;
+  transition: all 0.2s;
+}
+
+.search-bar-wrap:focus-within {
+  border-color: var(--primary-500);
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 0.5rem 0.75rem;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
 }
 
-.search-icon {
-  margin-right: 0.5rem;
+.search-lens {
   font-size: 1rem;
+  margin-right: 0.6rem;
+  opacity: 0.7;
 }
 
-.search-box input {
+.search-input {
   flex: 1;
   border: none;
-  outline: none;
-  font-size: 0.95rem;
-  color: #1e293b;
   background: transparent;
+  font-size: 0.925rem;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  outline: none;
 }
 
-.clear-search {
+.clear-search-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   cursor: pointer;
+  padding: 0 4px;
   font-size: 0.9rem;
 }
 
-.categories-scroll {
+.category-tabs {
   display: flex;
   gap: 0.5rem;
   overflow-x: auto;
-  padding-bottom: 0.25rem;
+  padding-bottom: 0.35rem;
 }
 
-.cat-chip {
-  padding: 0.4rem 0.9rem;
+.cat-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
   border-radius: 9999px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-light);
   background: #ffffff;
-  color: #475569;
-  font-size: 0.85rem;
-  font-weight: 500;
+  color: var(--text-secondary);
+  font-size: 0.825rem;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.2s;
 }
 
-.cat-chip:hover {
-  background: #e2e8f0;
+.cat-tab-btn:hover {
+  background: var(--bg-subtle);
+  border-color: #cbd5e1;
 }
 
-.cat-chip.active {
-  background: #1e293b;
+.cat-tab-btn.active {
+  background: var(--text-primary);
   color: #ffffff;
-  border-color: #1e293b;
+  border-color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.cat-count {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 0.1rem 0.4rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+}
+
+.cat-tab-btn.active .cat-count {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+/* Products Grid Area */
+.products-scroll-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.25rem;
 }
 
 .products-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 1.15rem;
 }
 
 .product-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 0.85rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: all 0.2s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: var(--shadow-sm);
   position: relative;
 }
 
 .product-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 12px -2px rgba(0, 0, 0, 0.1);
-  border-color: #3b82f6;
+  transform: translateY(-4px);
+  border-color: var(--primary-500);
+  box-shadow: 0 12px 20px -4px rgba(99, 102, 241, 0.12);
 }
 
 .product-card.out-of-stock {
-  opacity: 0.55;
+  opacity: 0.6;
   cursor: not-allowed;
-  filter: grayscale(0.5);
+  filter: grayscale(0.6);
 }
 
-.prod-badge-row {
+.card-top-meta {
   display: flex;
   justify-content: space-between;
   align-items: center;
   font-size: 0.7rem;
-  margin-bottom: 0.4rem;
 }
 
-.sku-tag {
-  color: #94a3b8;
-  font-family: monospace;
-}
-
-.stock-badge {
-  color: #16a34a;
-  background: #dcfce7;
-  padding: 0.1rem 0.35rem;
-  border-radius: 4px;
+.sku-chip {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
   font-weight: 600;
 }
 
-.stock-badge.stock-low {
-  color: #d97706;
-  background: #fef3c7;
+.stock-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  padding: 0.15rem 0.45rem;
+  border-radius: 9999px;
 }
 
-.stock-badge.stock-out {
-  color: #dc2626;
-  background: #fee2e2;
+.stock-indicator.plentiful {
+  background: var(--success-50);
+  color: var(--success-600);
+}
+.stock-indicator.low {
+  background: var(--warning-50);
+  color: var(--warning-600);
+}
+.stock-indicator.out {
+  background: var(--danger-50);
+  color: var(--danger-600);
 }
 
-.prod-icon {
-  font-size: 2.75rem;
-  text-align: center;
-  margin: 0.5rem 0;
+.stock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.product-icon-box {
+  width: 68px;
+  height: 68px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0.85rem auto 0.5rem auto;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.02);
+}
+
+.product-emoji {
+  font-size: 2.5rem;
   user-select: none;
 }
 
-.prod-info {
+.product-info {
   flex: 1;
+  text-align: center;
 }
 
-.prod-name {
+.product-title {
   font-size: 0.95rem;
-  font-weight: 600;
-  color: #0f172a;
-  margin-bottom: 0.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
 }
 
-.prod-category {
+.product-cat-name {
   font-size: 0.75rem;
-  color: #64748b;
+  color: var(--text-muted);
+  display: block;
+  margin-top: 2px;
 }
 
-.prod-footer {
+.product-pricing-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 0.75rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid #f1f5f9;
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-light);
 }
 
-.prod-price {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: #2563eb;
-}
-
-.add-btn {
-  background: #2563eb;
-  color: #ffffff;
-  border: none;
-  padding: 0.35rem 0.7rem;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.add-btn:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.add-btn:disabled {
-  background: #cbd5e1;
-  cursor: not-allowed;
-}
-
-.empty-products {
-  text-align: center;
-  padding: 3rem;
-  color: #64748b;
-}
-
-/* Right Section: Order Panel */
-.order-panel {
-  width: 420px;
-  background: #ffffff;
+.price-stack {
   display: flex;
   flex-direction: column;
-  box-shadow: -2px 0 6px rgba(0, 0, 0, 0.05);
 }
 
-.order-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
+.price-usd {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--primary-600);
+  letter-spacing: -0.01em;
 }
 
-.order-title h2 {
-  font-size: 1.15rem;
+.price-khr {
+  font-size: 0.725rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.quick-add-btn {
+  background: var(--primary-50);
+  color: var(--primary-600);
+  border: 1px solid var(--primary-100);
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
   font-weight: 700;
-  color: #0f172a;
-}
-
-.item-count {
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
-.clear-cart-btn {
-  background: transparent;
-  border: 1px solid #e2e8f0;
-  padding: 0.3rem 0.6rem;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  color: #ef4444;
   cursor: pointer;
   transition: all 0.2s;
 }
 
-.clear-cart-btn:hover {
-  background: #fee2e2;
-  border-color: #fca5a5;
+.quick-add-btn:hover:not(:disabled) {
+  background: var(--primary-600);
+  color: #ffffff;
+  border-color: var(--primary-600);
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.3);
 }
 
-.cart-items-wrapper {
+.quick-add-btn:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border-color: var(--border-light);
+  cursor: not-allowed;
+}
+
+.catalog-empty {
+  text-align: center;
+  padding: 4rem 1rem;
+  color: var(--text-secondary);
+}
+
+.empty-emoji {
+  font-size: 3rem;
+  margin-bottom: 0.75rem;
+  opacity: 0.5;
+}
+
+.btn-clear-filter {
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-light);
+  background: #ffffff;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+/* Right Section: Order Terminal */
+.order-terminal {
+  width: 440px;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -4px 0 15px rgba(15, 23, 42, 0.04);
+}
+
+.terminal-header {
+  padding: 1rem 1.25rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.terminal-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.terminal-title h2 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.order-item-count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  margin-left: 0.4rem;
+}
+
+.btn-clear-order {
+  background: transparent;
+  border: 1px solid #fee2e2;
+  color: var(--danger-500);
+  padding: 0.25rem 0.55rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-clear-order:hover {
+  background: var(--danger-50);
+}
+
+.order-meta-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.order-type-chips {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.type-chip {
+  flex: 1;
+  padding: 0.35rem 0.2rem;
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.2s;
+}
+
+.type-chip.active {
+  background: var(--primary-50);
+  color: var(--primary-600);
+  border-color: var(--primary-100);
+}
+
+.customer-input {
+  width: 100%;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-family: var(--font-sans);
+  outline: none;
+}
+
+.customer-input:focus {
+  border-color: var(--primary-500);
+}
+
+/* Cart Items Container */
+.cart-items-container {
   flex: 1;
   overflow-y: auto;
   padding: 0.75rem 1rem;
 }
 
-.empty-cart {
+.empty-cart-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #94a3b8;
+  padding: 2.5rem 1rem;
   text-align: center;
-  padding: 2rem 0;
+  color: var(--text-muted);
 }
 
-.empty-cart-icon {
-  font-size: 3rem;
-  margin-bottom: 0.5rem;
-  opacity: 0.4;
+.empty-cart-illu {
+  font-size: 3.5rem;
+  margin-bottom: 0.75rem;
+  opacity: 0.3;
 }
 
-.cart-list {
+.empty-cart-state h3 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.empty-cart-state p {
+  font-size: 0.8rem;
+  margin-top: 0.35rem;
+  max-width: 220px;
+}
+
+.cart-items-list {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.55rem;
 }
 
-.cart-item {
+.cart-line-card {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  background: #f8fafc;
-  padding: 0.6rem 0.75rem;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
+  gap: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  transition: all 0.15s;
 }
 
-.cart-item-icon {
+.cart-line-card:hover {
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.cart-line-icon {
   font-size: 1.5rem;
 }
 
-.cart-item-details {
+.cart-line-details {
   flex: 1;
   min-width: 0;
 }
 
-.cart-item-name {
+.cart-line-name {
   font-size: 0.85rem;
-  font-weight: 600;
-  color: #1e293b;
+  font-weight: 700;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.cart-item-price {
-  font-size: 0.75rem;
-  color: #64748b;
+.cart-line-sub {
+  font-size: 0.725rem;
+  color: var(--text-muted);
 }
 
-.quantity-controls {
+.sub-khr {
+  margin-left: 0.25rem;
+}
+
+.qty-stepper {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 0.15rem 0.3rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 0.1rem;
 }
 
-.qty-btn {
+.step-btn {
+  width: 22px;
+  height: 22px;
   background: transparent;
   border: none;
-  font-weight: 700;
-  width: 20px;
-  height: 20px;
+  font-weight: 800;
   cursor: pointer;
-  color: #334155;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 4px;
 }
 
-.qty-btn:hover:not(:disabled) {
-  background: #f1f5f9;
+.step-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
 }
 
-.qty-btn:disabled {
-  color: #cbd5e1;
+.step-btn:disabled {
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
-.qty-num {
+.step-value {
   font-size: 0.85rem;
-  font-weight: 600;
-  min-width: 18px;
-  text-align: center;
-}
-
-.cart-item-total {
-  font-size: 0.9rem;
   font-weight: 700;
-  color: #0f172a;
-  min-width: 50px;
-  text-align: right;
+  min-width: 20px;
+  text-align: center;
+  font-family: var(--font-mono);
 }
 
-.delete-item-btn {
+.cart-line-total {
+  font-size: 0.925rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  min-width: 55px;
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.line-remove-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   cursor: pointer;
-  font-size: 0.9rem;
-  padding: 0.2rem;
+  padding: 0.25rem;
+  font-size: 0.85rem;
   border-radius: 4px;
 }
 
-.delete-item-btn:hover {
-  color: #ef4444;
-  background: #fee2e2;
+.line-remove-btn:hover {
+  color: var(--danger-500);
+  background: var(--danger-50);
 }
 
-/* Order Summary */
-.order-summary-box {
-  background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
+/* Order Pricing Summary */
+.order-pricing-summary {
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border-light);
   padding: 0.85rem 1.25rem;
   font-size: 0.85rem;
 }
 
-.discount-selector {
+.discount-row {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  margin-bottom: 0.6rem;
+  align-items: center;
+  margin-bottom: 0.65rem;
 }
 
-.discount-label {
-  font-size: 0.75rem;
+.disc-label {
+  font-size: 0.775rem;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-secondary);
 }
 
-.discount-pills {
+.disc-group {
   display: flex;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
 
-.disc-btn {
+.disc-pill {
   padding: 0.2rem 0.5rem;
   border-radius: 4px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-light);
   background: #ffffff;
-  font-size: 0.75rem;
+  font-size: 0.725rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.disc-btn.active {
-  background: #10b981;
+.disc-pill.active {
+  background: var(--success-600);
   color: #ffffff;
-  border-color: #10b981;
+  border-color: var(--success-600);
 }
 
-.summary-line {
+.calc-row {
   display: flex;
   justify-content: space-between;
   margin-bottom: 0.3rem;
-  color: #475569;
+  color: var(--text-secondary);
 }
 
-.summary-line.discount {
-  color: #10b981;
+.discount-applied {
+  color: var(--success-600);
   font-weight: 600;
 }
 
-.summary-line.total-line {
-  font-size: 1.15rem;
-  font-weight: 800;
-  color: #0f172a;
-  margin-top: 0.4rem;
-  padding-top: 0.4rem;
-  border-top: 1px dashed #cbd5e1;
+.total-highlight {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 2px dashed #cbd5e1;
 }
 
-.total-price {
-  color: #2563eb;
-}
-
-/* Payment Section */
-.payment-section {
-  padding: 1rem 1.25rem;
-  border-top: 1px solid #e2e8f0;
-  background: #ffffff;
-}
-
-.pay-title {
+.total-caption {
   display: block;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #64748b;
-  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
   text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
-.payment-methods {
+.total-khr-preview {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.total-usd-amount {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--primary-600);
+  font-family: var(--font-mono);
+}
+
+/* Payment & Checkout */
+.order-checkout-section {
+  padding: 1rem 1.25rem;
+  background: #ffffff;
+  border-top: 1px solid var(--border-light);
+}
+
+.payment-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 0.5rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.85rem;
 }
 
-.pay-btn {
-  padding: 0.5rem 0.25rem;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #334155;
-  font-size: 0.8rem;
-  font-weight: 600;
+.pay-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.5rem 0.2rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.775rem;
+  font-weight: 700;
   cursor: pointer;
   transition: all 0.2s;
-  text-align: center;
 }
 
-.pay-btn.active {
-  background: #1e293b;
+.pay-tab.active {
+  background: var(--text-primary);
   color: #ffffff;
-  border-color: #1e293b;
+  border-color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
 }
 
-.cash-inputs {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 0.6rem;
-  margin-bottom: 0.75rem;
+.pt-icon {
+  font-size: 1.1rem;
 }
 
-.cash-input-row {
+.cash-tender-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.tender-input-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.8rem;
-  margin-bottom: 0.4rem;
-}
-
-.input-with-symbol {
-  display: flex;
-  align-items: center;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 0.25rem 0.5rem;
-  width: 120px;
-}
-
-.input-with-symbol input {
-  width: 100%;
-  border: none;
-  outline: none;
-  font-weight: 700;
-  text-align: right;
-  font-size: 0.9rem;
-}
-
-.quick-cash-row {
-  display: flex;
-  gap: 0.3rem;
-  margin-bottom: 0.4rem;
-}
-
-.qc-btn {
-  flex: 1;
-  padding: 0.25rem 0;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.qc-btn:hover {
-  background: #e2e8f0;
-}
-
-.change-preview {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.85rem;
-  color: #64748b;
-  padding-top: 0.3rem;
-  border-top: 1px dashed #cbd5e1;
-}
-
-.change-preview.has-change strong {
-  color: #16a34a;
-}
-
-.checkout-error {
-  background: #fee2e2;
-  color: #dc2626;
-  font-size: 0.8rem;
-  padding: 0.5rem;
-  border-radius: 6px;
   margin-bottom: 0.5rem;
 }
 
-.checkout-submit-btn {
+.tender-label {
+  font-size: 0.775rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.cash-input-box {
+  display: flex;
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.6rem;
+  width: 130px;
+}
+
+.cash-input-box:focus-within {
+  border-color: var(--primary-500);
+}
+
+.curr-sign {
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 0.25rem;
+}
+
+.tender-input {
   width: 100%;
-  padding: 0.85rem;
-  background: #16a34a;
-  color: #ffffff;
   border: none;
-  border-radius: 8px;
-  font-size: 1rem;
+  outline: none;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.95rem;
+  text-align: right;
+}
+
+.quick-cash-chips {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+  margin-bottom: 0.65rem;
+}
+
+.chip-btn {
+  padding: 0.3rem 0;
+  border: 1px solid var(--border-light);
+  background: #ffffff;
+  border-radius: 4px;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background 0.2s;
-  box-shadow: 0 4px 6px -1px rgba(22, 163, 74, 0.2);
+  transition: all 0.15s;
 }
 
-.checkout-submit-btn:hover:not(:disabled) {
-  background: #15803d;
+.chip-btn:hover {
+  background: var(--bg-muted);
 }
 
-.checkout-submit-btn:disabled {
-  background: #94a3b8;
+.change-display-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px dashed var(--border-light);
+  font-size: 0.825rem;
+}
+
+.change-display-box.positive-change {
+  background: var(--success-50);
+  border-color: var(--success-500);
+}
+
+.change-usd {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: var(--success-600);
+}
+
+.change-khr {
+  font-size: 0.75rem;
+  color: var(--success-600);
+  margin-left: 0.35rem;
+}
+
+.checkout-error-banner {
+  background: var(--danger-50);
+  border: 1px solid #fecdd3;
+  color: var(--danger-600);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  margin-bottom: 0.75rem;
+}
+
+.btn-complete-checkout {
+  width: 100%;
+  padding: 0.9rem;
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-complete-checkout:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.45);
+}
+
+.btn-complete-checkout:disabled {
+  background: #cbd5e1;
+  color: #94a3b8;
   cursor: not-allowed;
   box-shadow: none;
 }
 
-@media (max-width: 900px) {
-  .pos-register {
+/* KHQR Simulated Modal */
+.qr-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: fadeIn 0.2s;
+}
+
+.qr-card {
+  background: #ffffff;
+  border-radius: var(--radius-xl);
+  padding: 1.75rem;
+  width: 90%;
+  max-width: 360px;
+  text-align: center;
+  box-shadow: var(--shadow-xl);
+  animation: slideInUp 0.2s;
+}
+
+.qr-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.qr-brand-logo {
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #dc2626;
+  font-size: 1.1rem;
+  border: 2px solid #dc2626;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+}
+
+.qr-close {
+  background: var(--bg-subtle);
+  border: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.qr-merchant-info {
+  margin: 1rem 0;
+}
+
+.qr-merchant-info h3 {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.qr-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+
+.qr-code-box {
+  background: #f8fafc;
+  padding: 1.5rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light);
+  display: inline-block;
+  margin-bottom: 1rem;
+}
+
+.qr-illustration {
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+  line-height: 1;
+  color: #0f172a;
+}
+
+.qr-center-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #dc2626;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 900;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+
+.qr-amount-box {
+  margin-bottom: 1.25rem;
+}
+
+.qr-amount-usd {
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: var(--primary-600);
+  font-family: var(--font-mono);
+}
+
+.qr-amount-khr {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.qr-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-cancel-qr {
+  flex: 1;
+  padding: 0.7rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-confirm-qr {
+  flex: 2;
+  padding: 0.7rem;
+  background: var(--success-600);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 1024px) {
+  .pos-workspace {
     flex-direction: column;
     height: auto;
   }
-  .order-panel {
+  .order-terminal {
     width: 100%;
   }
 }
 </style>
-
