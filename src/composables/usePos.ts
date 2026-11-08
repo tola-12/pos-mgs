@@ -221,7 +221,9 @@ export function usePos() {
       const removed = cart.value[index]
       cart.value.splice(index, 1)
       playBeep(440, 0.08)
-      showToast('Item Removed', `Removed ${removed.product.name} from order`, 'info')
+      if (removed) {
+        showToast('Item Removed', `Removed ${removed.product.name} from order`, 'info')
+      }
     }
   }
 
