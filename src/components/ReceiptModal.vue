@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { usePos } from '../composables/usePos'
 
-const { selectedReceipt, showDualCurrency, formatUSD, formatKHR, showToast } = usePos()
+const { selectedReceipt, showDualCurrency, storeSettings, formatUSD, formatKHR, showToast } = usePos()
 
 function formatDate(isoStr: string): string {
   try {
@@ -52,10 +52,10 @@ function closeModal() {
           <!-- Store Header -->
           <div class="receipt-header">
             <div class="store-brand-badge">🛍️</div>
-            <h2 class="store-name">QUICKPOS PRO STORE</h2>
-            <p class="store-meta">National Highway 5, Battambang, KH</p>
-            <p class="store-meta">Tel: +855 (0) 53 952 900</p>
-            <p class="store-meta">Station: POS-01 • Cashier: Alex</p>
+            <h2 class="store-name">{{ storeSettings.storeName.toUpperCase() }}</h2>
+            <p class="store-meta">{{ storeSettings.address }}</p>
+            <p class="store-meta">Tel: {{ storeSettings.phone }}</p>
+            <p class="store-meta">Station: POS-01 • Cashier: {{ selectedReceipt.cashierName || 'Staff' }}</p>
           </div>
 
           <div class="paper-dashed-line"></div>
@@ -158,7 +158,7 @@ function closeModal() {
               ||| | ||| || |||| | ||||| || ||| || |||
             </div>
             <div class="barcode-num">*{{ selectedReceipt.orderNumber }}*</div>
-            <p class="thank-you-msg">Thank you for your visit!</p>
+            <p class="thank-you-msg">{{ storeSettings.receiptMessage }}</p>
             <p class="tax-invoice-note">Please retain this receipt for warranty and returns.</p>
           </div>
         </div>

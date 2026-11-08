@@ -39,6 +39,7 @@ export interface Order {
   paymentMethod: PaymentMethod
   orderType: OrderType
   customerName?: string
+  cashierName?: string
   amountPaid: number
   change: number
   exchangeRate: number
@@ -49,4 +50,21 @@ export interface ToastMessage {
   type: 'success' | 'info' | 'warning' | 'error'
   title: string
   message: string
+}
+
+export interface StoreSettings {
+  storeName: string
+  address: string
+  phone: string
+  taxRate: number
+  exchangeRate: number
+  receiptMessage: string
+}
+
+export interface StaffMember {
+  id: string
+  name: string
+  role: 'Admin' | 'Manager' | 'Cashier'
+  pin: string
+  status: 'active' | 'offline'
 }

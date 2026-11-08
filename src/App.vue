@@ -3,6 +3,7 @@ import Navbar from './components/Navbar.vue'
 import PosRegister from './components/PosRegister.vue'
 import ProductManagement from './components/ProductManagement.vue'
 import SalesHistory from './components/SalesHistory.vue'
+import AdminPanel from './components/AdminPanel.vue'
 import ReceiptModal from './components/ReceiptModal.vue'
 import { usePos } from './composables/usePos'
 
@@ -17,6 +18,7 @@ const { activeTab } = usePos()
       <PosRegister v-if="activeTab === 'register'" />
       <ProductManagement v-else-if="activeTab === 'products'" />
       <SalesHistory v-else-if="activeTab === 'sales'" />
+      <AdminPanel v-else-if="activeTab === 'admin'" />
     </main>
 
     <!-- Global Receipt Popup (for checkouts & history view) -->

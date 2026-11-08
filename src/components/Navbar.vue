@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { usePos } from '../composables/usePos'
 
-const { activeTab, totalCartItems, showDualCurrency, exchangeRate, resetDemoData, orders } = usePos()
+const { activeTab, totalCartItems, showDualCurrency, exchangeRate, storeSettings, currentCashier, resetDemoData, orders } = usePos()
 
 const currentTime = ref('')
 const currentDate = ref('')
@@ -89,11 +89,27 @@ function handleReset() {
           <span class="tab-label">Sales & History</span>
           <span v-if="orders.length > 0" class="orders-count-badge">{{ orders.length }}</span>
         </button>
+
+        <button
+          class="nav-tab-btn"
+          :class="{ active: activeTab === 'admin' }"
+          @click="activeTab = 'admin'"
+        >
+          <span class="tab-icon">⚙️</span>
+          <span class="tab-label">Admin</span>
+        </button>
       </div>
     </nav>
 
     <!-- Right Controls -->
     <div class="nav-right">
+      <!-- Active Cashier Pill -->
+      <div class="cashier-pill" :title="'Logged in as ' + currentCashier.name + ' (' + currentCashier.role + ')'">
+        <span class="cashier-avatar">👤</span>
+        <span class="cashier-name">{{ currentCashier.name.split(' ')[0] }}</span>
+        <span class="cashier-role-tag">{{ currentCashier.role }}</span>
+      </div>
+
       <!-- Currency Switcher -->
       <button
         class="currency-toggle-btn"
@@ -311,9 +327,39 @@ function handleReset() {
 .nav-right {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.75rem;
   min-width: 260px;
   justify-content: flex-end;
+}
+
+.cashier-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #1e293b;
+  border: 1px solid #334155;
+  padding: 0.35rem 0.65rem;
+  border-radius: 9px;
+  font-size: 0.775rem;
+  cursor: default;
+}
+
+.cashier-avatar {
+  font-size: 0.85rem;
+}
+
+.cashier-name {
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.cashier-role-tag {
+  background: rgba(99, 102, 241, 0.2);
+  color: #818cf8;
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
 }
 
 .currency-toggle-btn {

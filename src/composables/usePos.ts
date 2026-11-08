@@ -1,10 +1,26 @@
 import { ref, computed, watch } from 'vue'
-import type { Product, CartItem, Order, PaymentMethod, OrderType, OrderItem, ToastMessage } from '../types/pos'
+import type { Product, CartItem, Order, PaymentMethod, OrderType, OrderItem, ToastMessage, StoreSettings, StaffMember } from '../types/pos'
 import { INITIAL_PRODUCTS } from '../data/initialData'
 
 const STORAGE_KEY_PRODUCTS = 'pos_products_data_v2'
 const STORAGE_KEY_ORDERS = 'pos_orders_data_v2'
 const STORAGE_KEY_SETTINGS = 'pos_settings_data_v2'
+const STORAGE_KEY_STAFF = 'pos_staff_data_v2'
+
+const DEFAULT_SETTINGS: StoreSettings = {
+  storeName: 'QuickPOS Pro Store',
+  address: 'National Highway 5, Battambang, Cambodia',
+  phone: '+855 (0) 53 952 900',
+  taxRate: 0.1,
+  exchangeRate: 4100,
+  receiptMessage: 'Thank you for choosing QuickPOS! Please retain receipt for returns.'
+}
+
+const DEFAULT_STAFF: StaffMember[] = [
+  { id: 'stf-1', name: 'Alex Rivera', role: 'Admin', pin: '1234', status: 'active' },
+  { id: 'stf-2', name: 'Sophea Vuth', role: 'Manager', pin: '2345', status: 'active' },
+  { id: 'stf-3', name: 'Dara Chan', role: 'Cashier', pin: '3456', status: 'offline' }
+]
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
@@ -20,16 +36,20 @@ function loadFromStorage<T>(key: string, fallback: T): T {
 // Global state across components
 const products = ref<Product[]>(loadFromStorage(STORAGE_KEY_PRODUCTS, INITIAL_PRODUCTS))
 const orders = ref<Order[]>(loadFromStorage(STORAGE_KEY_ORDERS, []))
+const storeSettings = ref<StoreSettings>(loadFromStorage(STORAGE_KEY_SETTINGS, DEFAULT_SETTINGS))
+const staffList = ref<StaffMember[]>(loadFromStorage(STORAGE_KEY_STAFF, DEFAULT_STAFF))
+const currentCashier = ref<StaffMember>(staffList.value[0] || DEFAULT_STAFF[0]!)
+
 const cart = ref<CartItem[]>([])
-const activeTab = ref<'register' | 'products' | 'sales'>('register')
+const activeTab = ref<'register' | 'products' | 'sales' | 'admin'>('register')
 const selectedReceipt = ref<Order | null>(null)
 const orderType = ref<OrderType>('dine_in')
 const customerName = ref<string>('')
 
 // Configurable rates & settings
 const discountRate = ref<number>(0)
-const taxRate = ref<number>(0.1) // 10% standard VAT
-const exchangeRate = ref<number>(4100) // 1 USD = 4,100 KHR
+const taxRate = computed(() => storeSettings.value.taxRate)
+const exchangeRate = computed(() => storeSettings.value.exchangeRate)
 const showDualCurrency = ref<boolean>(true)
 
 // Toast Notifications
@@ -48,7 +68,7 @@ function removeToast(id: string) {
   toasts.value = toasts.value.filter((t) => t.id !== id)
 }
 
-// Subtle audio feedback using Web Audio API (safe, no external assets required)
+// Subtle audio feedback using Web Audio API
 function playBeep(freq = 600, duration = 0.08, type: OscillatorType = 'sine') {
   try {
     const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
@@ -82,6 +102,22 @@ watch(
   orders,
   (val) => {
     localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(val))
+  },
+  { deep: true }
+)
+
+watch(
+  storeSettings,
+  (val) => {
+    localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(val))
+  },
+  { deep: true }
+)
+
+watch(
+  staffList,
+  (val) => {
+    localStorage.setItem(STORAGE_KEY_STAFF, JSON.stringify(val))
   },
   { deep: true }
 )
@@ -258,6 +294,7 @@ export function usePos() {
       paymentMethod,
       orderType: orderType.value,
       customerName: customerName.value.trim() || undefined,
+      cashierName: currentCashier.value.name,
       amountPaid: paymentMethod === 'cash' ? amountPaid : orderTotal,
       change,
       exchangeRate: exchangeRate.value
@@ -302,6 +339,90 @@ export function usePos() {
     }
   }
 
+  // Staff operations
+  function addStaff(staff: Omit<StaffMember, 'id'>) {
+    const id = 'stf-' + Date.now().toString()
+    staffList.value.push({ ...staff, id })
+    showToast('Staff Added', `Added ${staff.name} as ${staff.role}`, 'success')
+  }
+
+  function updateStaff(staff: StaffMember) {
+    const idx = staffList.value.findIndex((s) => s.id === staff.id)
+    if (idx !== -1) {
+      staffList.value[idx] = { ...staff }
+      if (currentCashier.value.id === staff.id) {
+        currentCashier.value = { ...staff }
+      }
+      showToast('Staff Updated', `Updated profile for ${staff.name}`, 'success')
+    }
+  }
+
+  function deleteStaff(id: string) {
+    if (staffList.value.length <= 1) {
+      showToast('Action Denied', 'At least one staff member must exist.', 'warning')
+      return
+    }
+    const target = staffList.value.find((s) => s.id === id)
+    staffList.value = staffList.value.filter((s) => s.id !== id)
+    if (currentCashier.value.id === id && staffList.value[0]) {
+      currentCashier.value = staffList.value[0]
+    }
+    if (target) {
+      showToast('Staff Removed', `Removed ${target.name}`, 'info')
+    }
+  }
+
+  function switchCashier(staff: StaffMember) {
+    currentCashier.value = staff
+    showToast('Cashier Switched', `Active cashier is now ${staff.name} (${staff.role})`, 'info')
+  }
+
+  // Backup & Restore
+  function exportDatabaseJSON() {
+    const data = {
+      version: '2.0',
+      exportedAt: new Date().toISOString(),
+      storeSettings: storeSettings.value,
+      staffList: staffList.value,
+      products: products.value,
+      orders: orders.value
+    }
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `quickpos_backup_${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    showToast('Backup Created', 'Full database downloaded as JSON backup', 'success')
+  }
+
+  function importDatabaseJSON(jsonStr: string): boolean {
+    try {
+      const parsed = JSON.parse(jsonStr)
+      if (parsed.products && Array.isArray(parsed.products)) {
+        products.value = parsed.products
+      }
+      if (parsed.orders && Array.isArray(parsed.orders)) {
+        orders.value = parsed.orders
+      }
+      if (parsed.storeSettings) {
+        storeSettings.value = { ...DEFAULT_SETTINGS, ...parsed.storeSettings }
+      }
+      if (parsed.staffList && Array.isArray(parsed.staffList)) {
+        staffList.value = parsed.staffList
+        if (staffList.value[0]) currentCashier.value = staffList.value[0]
+      }
+      showToast('Restore Complete', 'System state successfully restored from backup file', 'success')
+      return true
+    } catch (e) {
+      showToast('Import Error', 'Invalid JSON backup format.', 'error')
+      return false
+    }
+  }
+
   function resetDemoData() {
     products.value = JSON.parse(JSON.stringify(INITIAL_PRODUCTS))
     orders.value = []
@@ -309,7 +430,10 @@ export function usePos() {
     discountRate.value = 0
     selectedReceipt.value = null
     customerName.value = ''
-    showToast('Demo Reset', 'Restored default demo products and cleared history', 'info')
+    storeSettings.value = { ...DEFAULT_SETTINGS }
+    staffList.value = JSON.parse(JSON.stringify(DEFAULT_STAFF))
+    currentCashier.value = staffList.value[0] || DEFAULT_STAFF[0]!
+    showToast('Demo Reset', 'Restored default demo products, settings and staff', 'info')
   }
 
   return {
@@ -321,6 +445,9 @@ export function usePos() {
     selectedReceipt,
     orderType,
     customerName,
+    currentCashier,
+    storeSettings,
+    staffList,
     discountRate,
     taxRate,
     exchangeRate,
@@ -345,6 +472,12 @@ export function usePos() {
     addProduct,
     updateProduct,
     deleteProduct,
+    addStaff,
+    updateStaff,
+    deleteStaff,
+    switchCashier,
+    exportDatabaseJSON,
+    importDatabaseJSON,
     resetDemoData
   }
 }
