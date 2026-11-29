@@ -456,6 +456,7 @@ export function usePos() {
     showDualCurrency,
     subtotal,
     discountAmount,
+    taxableAmount,
     taxAmount,
     total,
     totalInKHR,
